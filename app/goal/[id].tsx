@@ -25,6 +25,7 @@ import { DrawModal } from '../../src/components/DrawModal';
 import { SmartDepositModal } from '../../src/components/SmartDepositModal';
 import { ConfirmDeleteModal } from '../../src/components/ConfirmDeleteModal';
 import { formatBRL } from '../../src/utils/format';
+import { supabase } from '@/lib/supabase';
 
 type FilterType = 'all' | 'pending' | 'completed';
 type SortType = 'default' | 'asc' | 'desc';
@@ -50,6 +51,31 @@ export default function GoalDetailScreen() {
       getGoalById(id).then(setGoal);
     }
   }, [id]);
+
+    useEffect(() => {
+    if (!id) return;
+
+    const channel = supabase
+      .channel(`goal-${id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'deposit_cells',
+          filter: `goal_id=eq.${id}`,
+        },
+        () => {
+          getGoalById(id).then(setGoal);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [id]);
+
 
   const handleToggleCell = useCallback(
     async (cellId: string) => {
@@ -104,6 +130,18 @@ export default function GoalDetailScreen() {
     if (!goal) return [];
     return goal.cells.filter((c) => !c.completed);
   }, [goal]);
+
+    const contributors = useMemo(() => {
+    if (!goal) return [];
+    const map: Record<string, number> = {};
+    goal.cells.forEach((c) => {
+      if (c.completed && c.completedBy) {
+        map[c.completedBy] = (map[c.completedBy] || 0) + c.value;
+      }
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [goal]);
+
 
   const displayedCells = useMemo(() => {
     if (!goal) return [];
@@ -167,6 +205,20 @@ export default function GoalDetailScreen() {
               </View>
               <DonutChart percentage={progress} color={accent} size={88} />
             </View>
+
+            {contributors.length > 0 ? (
+              <View style={styles.contribRow}>
+                {contributors.map(([name, total]) => (
+                  <View key={name} style={styles.contribChip}>
+                    <Text style={styles.contribName}>{name}</Text>
+                    <Text style={[styles.contribVal, { color: accent }]}>
+                      {formatBRL(total)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
 
             <View style={styles.actionsRow}>
               <Pressable
@@ -365,6 +417,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
   },
+    contribRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  contribChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  contribName: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  contribVal: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+
   pill: {
     paddingHorizontal: 12,
     paddingVertical: 7,

@@ -15,6 +15,7 @@ export interface DepositCell {
   value: number;
   completed: boolean;
   completedAt: string | null;
+  completedBy?: string | null;
 }
 
 export interface Goal {

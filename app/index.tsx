@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { NotificationModal } from '../src/components/NotificationModal';
 import { router, useFocusEffect } from 'expo-router';
-import { CheckCircle2, Flame, Plus } from 'lucide-react-native';
+import { CheckCircle2, Flame, Plus, Bell } from 'lucide-react-native';
 import { COLORS, RADIUS } from '../src/theme/tokens';
 import { Goal } from '../src/types/goal';
 import { getGoals } from '../src/storage/goalsStorage';
@@ -14,6 +15,8 @@ import { formatBRL } from '../src/utils/format';
 
 export default function HomeScreen() {
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+
 
   useFocusEffect(
     useCallback(() => {
@@ -88,14 +91,21 @@ export default function HomeScreen() {
                   <Text style={styles.brandSub}>{statusMessage}</Text>
                 </View>
               </View>
-              <Pressable
-                style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
-                onPress={() => router.push('/create')}
-              >
-                <Plus size={22} color="#09090B" />
-              </Pressable>
+              <View style={styles.topActions}>
+                <Pressable
+                  style={({ pressed }) => [styles.bellBtn, pressed && styles.pressed]}
+                  onPress={() => setNotifOpen(true)}
+                >
+                  <Bell size={20} color={COLORS.textPrimary} />
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
+                  onPress={() => router.push('/create')}
+                >
+                  <Plus size={22} color="#09090B" />
+                </Pressable>
+              </View>
             </View>
-
             <View style={styles.heroCard}>
               <View style={styles.heroLeft}>
                 <Text style={styles.heroLabel}>PATRIMÔNIO GUARDADO</Text>
@@ -162,6 +172,8 @@ export default function HomeScreen() {
           </View>
         }
       />
+            <NotificationModal visible={notifOpen} onClose={() => setNotifOpen(false)} />
+
     </SafeAreaView>
   );
 }
@@ -176,6 +188,22 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 40,
   },
+    topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  bellBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',

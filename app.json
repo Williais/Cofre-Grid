@@ -15,7 +15,7 @@
       }
     },
     "web": {
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -26,6 +26,12 @@
           "backgroundColor": "#09090B",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 120
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#A3E635"
         }
       ]
     ],
@@ -43,6 +49,13 @@
         "projectId": "7770e809-d195-435e-9493-dd536cdd6945"
       }
     },
-    "owner": "willbacht"
+    "owner": "willbacht",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/7770e809-d195-435e-9493-dd536cdd6945"
+    },
+    "ios": {}
   }
 }
