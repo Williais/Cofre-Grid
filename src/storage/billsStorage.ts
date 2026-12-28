@@ -254,6 +254,26 @@ export async function stopRecurringBill(
     .gte('month_key', fromMonthKey);
 }
 
+export async function getBillEntriesForMonths(
+  monthKeys: string[]
+): Promise<BillEntryWithBill[]> {
+  if (monthKeys.length === 0) return [];
+
+  await Promise.all(monthKeys.map((key) => ensureRecurringEntriesForMonth(key)));
+
+  const { data, error } = await supabase
+    .from('bill_entries')
+    .select('*, bills!inner(*)')
+    .in('month_key', monthKeys)
+    .order('due_date', { ascending: true });
+
+  if (error) throw error;
+  if (!data) return [];
+
+  return (data as unknown as EntryJoinedRow[]).map(mapJoinedEntry);
+}
+
+
 export async function deleteBillCompletely(billId: string): Promise<void> {
   const { error } = await supabase.from('bills').delete().eq('id', billId);
   if (error) throw error;
