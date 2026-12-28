@@ -35,7 +35,8 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (!ready) return;
-    const inLogin = segments[0] === 'login';
+    const firstSegment = segments[0] as string | undefined;
+    const inLogin = firstSegment === 'login';
 
     if (!session && !inLogin) {
       router.replace('/login');
@@ -78,7 +79,7 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="create" options={{ title: 'Nova Meta' }} />
         <Stack.Screen name="goal/[id]" options={{ title: 'Desafio' }} />
       </Stack>

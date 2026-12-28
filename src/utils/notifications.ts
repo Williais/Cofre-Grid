@@ -1,9 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { getUpcomingNotifiableEntries } from '../storage/billsStorage';
+import { formatShortDateBR, parseISODateLocal } from './date';
+import { formatBRL } from './format';
 
 const PREFS_KEY = '@cofre_grid:notif_prefs_v1';
-const CHANNEL_ID = 'daily-reminder';
+const DAILY_CHANNEL_ID = 'daily-reminder';
+const BILL_CHANNEL_ID = 'bill-due';
 
 export interface NotificationPrefs {
   enabled: boolean;
@@ -72,15 +76,22 @@ async function saveNotificationPrefs(prefs: NotificationPrefs): Promise<void> {
   await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 }
 
-async function ensureChannelAndPermissions(): Promise<boolean> {
+async function ensureChannelsAndPermissions(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
 
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+    await Notifications.setNotificationChannelAsync(DAILY_CHANNEL_ID, {
       name: 'Lembretes Diários',
       importance: Notifications.AndroidImportance.DEFAULT,
       vibrationPattern: [0, 200, 150, 200],
       lightColor: '#A3E635',
+    });
+
+    await Notifications.setNotificationChannelAsync(BILL_CHANNEL_ID, {
+      name: 'Vencimento de Contas',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 150, 250],
+      lightColor: '#FBBF24',
     });
   }
 
@@ -91,63 +102,152 @@ async function ensureChannelAndPermissions(): Promise<boolean> {
   return status === 'granted';
 }
 
-export async function scheduleDailyBatch(prefs: NotificationPrefs): Promise<boolean> {
-  await saveNotificationPrefs(prefs);
-
-  if (Platform.OS === 'web') return false;
-
-  await Notifications.cancelAllScheduledNotificationsAsync();
-
-  if (!prefs.enabled) return true;
-
-  const granted = await ensureChannelAndPermissions();
-  if (!granted) return false;
-
+async function scheduleBillRemindersInternal(): Promise<void> {
+  const entries = await getUpcomingNotifiableEntries();
   const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  for (let dayOffset = 0; dayOffset < 14; dayOffset++) {
-    const triggerDate = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + dayOffset,
-      prefs.hour,
-      prefs.minute,
+  for (const entry of entries) {
+    const dueLocal = parseISODateLocal(entry.dueDate);
+    if (dueLocal < todayStart) continue;
+
+    const fiveDaysBefore = new Date(
+      dueLocal.getFullYear(),
+      dueLocal.getMonth(),
+      dueLocal.getDate() - 5,
+      9,
+      0,
       0,
       0
     );
 
-    if (triggerDate <= now) continue;
+    let triggerDate: Date | null = null;
+    let leadLabel = 'vence em 5 dias';
 
-    const msg = MESSAGES[dayOffset % MESSAGES.length];
+    if (fiveDaysBefore > now) {
+      triggerDate = fiveDaysBefore;
+    } else {
+      const tomorrowNine = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        9,
+        0,
+        0,
+        0
+      );
+      const dueNine = new Date(
+        dueLocal.getFullYear(),
+        dueLocal.getMonth(),
+        dueLocal.getDate(),
+        9,
+        0,
+        0,
+        0
+      );
+
+      if (dueNine > now && tomorrowNine <= dueNine) {
+        triggerDate = tomorrowNine;
+        leadLabel = `vence em ${formatShortDateBR(entry.dueDate)}`;
+      } else if (dueNine > now) {
+        triggerDate = dueNine;
+        leadLabel = 'vence hoje';
+      }
+    }
+
+    if (!triggerDate) continue;
+
+    const installmentText =
+      entry.installmentNumber && entry.bill.totalInstallments
+        ? ` (${entry.installmentNumber}/${entry.bill.totalInstallments})`
+        : '';
+
+    const valueText =
+      entry.amount !== null
+        ? ` Valor: ${formatBRL(entry.amount)}.`
+        : ' Informe o valor real ao pagar.';
 
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: msg.title,
-        body: msg.body,
+        title: `Conta próxima: ${entry.bill.title}${installmentText}`,
+        body: `${entry.bill.ownerLabel} • ${leadLabel} (${formatShortDateBR(
+          entry.dueDate
+        )}).${valueText}`,
         sound: true,
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: triggerDate,
-        channelId: CHANNEL_ID,
+        channelId: BILL_CHANNEL_ID,
       },
     });
   }
+}
+
+export async function syncAllNotifications(
+  overridePrefs?: NotificationPrefs
+): Promise<boolean> {
+  const prefs = overridePrefs ?? (await getNotificationPrefs());
+  if (overridePrefs) {
+    await saveNotificationPrefs(overridePrefs);
+  }
+
+  if (Platform.OS === 'web') return false;
+
+  await Notifications.cancelAllScheduledNotificationsAsync();
+
+  const granted = await ensureChannelsAndPermissions();
+  if (!granted) return false;
+
+  if (prefs.enabled) {
+    const now = new Date();
+    for (let dayOffset = 0; dayOffset < 14; dayOffset++) {
+      const triggerDate = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + dayOffset,
+        prefs.hour,
+        prefs.minute,
+        0,
+        0
+      );
+
+      if (triggerDate <= now) continue;
+
+      const msg = MESSAGES[dayOffset % MESSAGES.length];
+
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: msg.title,
+          body: msg.body,
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
+          channelId: DAILY_CHANNEL_ID,
+        },
+      });
+    }
+  }
+
+  await scheduleBillRemindersInternal().catch(() => {});
 
   return true;
 }
 
+export async function scheduleDailyBatch(prefs: NotificationPrefs): Promise<boolean> {
+  return syncAllNotifications(prefs);
+}
+
 export async function syncNotificationsOnLaunch(): Promise<void> {
   if (Platform.OS === 'web') return;
-  const prefs = await getNotificationPrefs();
-  if (prefs.enabled) {
-    await scheduleDailyBatch(prefs);
-  }
+  await syncAllNotifications();
 }
 
 export async function sendTestNotification(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
-  const granted = await ensureChannelAndPermissions();
+  const granted = await ensureChannelsAndPermissions();
   if (!granted) return false;
 
   const msg = MESSAGES[Math.floor(Math.random() * MESSAGES.length)];
@@ -161,7 +261,7 @@ export async function sendTestNotification(): Promise<boolean> {
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: 3,
-      channelId: CHANNEL_ID,
+      channelId: DAILY_CHANNEL_ID,
     },
   });
 

@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { DepositCell, Goal, GoalIconName, GoalMode } from '../types/goal';
+import { getCurrentProfile } from './profileStorage';
 
 interface GoalRow {
   id: string;
@@ -46,11 +47,8 @@ function mapGoal(row: GoalRow): Goal {
 }
 
 async function getCurrentUserLabel(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  const email = data.user?.email ?? '';
-  if (!email) return 'Alguém';
-  const rawName = email.split('@')[0];
-  return rawName.charAt(0).toUpperCase() + rawName.slice(1);
+  const profile = await getCurrentProfile();
+  return profile?.displayName ?? 'Alguém';
 }
 
 export async function getGoals(): Promise<Goal[]> {
@@ -59,7 +57,8 @@ export async function getGoals(): Promise<Goal[]> {
     .select('*, deposit_cells(*)')
     .order('created_at', { ascending: false });
 
-  if (error || !data) return [];
+  if (error) throw error;
+  if (!data) return [];
   return (data as GoalRow[]).map(mapGoal);
 }
 

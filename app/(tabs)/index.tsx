@@ -1,34 +1,86 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { NotificationModal } from '../src/components/NotificationModal';
 import { router, useFocusEffect } from 'expo-router';
-import { CheckCircle2, Flame, Plus, Bell } from 'lucide-react-native';
-import { COLORS, RADIUS } from '../src/theme/tokens';
-import { Goal } from '../src/types/goal';
-import { getGoals } from '../src/storage/goalsStorage';
-import { GoalCard } from '../src/components/GoalCard';
-import { MascotBadge } from '../src/components/MascotBadge';
-import { DonutChart } from '../src/components/DonutChart';
-import { WeeklyActivityChart } from '../src/components/WeeklyActivityChart';
-import { formatBRL } from '../src/utils/format';
+import {
+  AlertCircle,
+  Bell,
+  CheckCircle2,
+  Flame,
+  LogOut,
+  Plus,
+  RefreshCw,
+} from 'lucide-react-native';
+import { COLORS, RADIUS } from '../../src/theme/tokens';
+import { Goal } from '../../src/types/goal';
+import { UserProfile } from '../../src/types/profile';
+import { getGoals } from '../../src/storage/goalsStorage';
+import { getCurrentProfile, getProfiles } from '../../src/storage/profileStorage';
+import { supabase } from '../../src/lib/supabase';
+import { GoalCard } from '../../src/components/GoalCard';
+import { MascotBadge } from '../../src/components/MascotBadge';
+import { DonutChart } from '../../src/components/DonutChart';
+import { WeeklyActivityChart } from '../../src/components/WeeklyActivityChart';
+import { ContributorChart } from '../../src/components/ContributorChart';
+import { NotificationModal } from '../../src/components/NotificationModal';
+import { formatBRL } from '../../src/utils/format';
 
 export default function HomeScreen() {
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
 
+  const loadData = useCallback(async () => {
+    try {
+      setLoadError('');
+      const [goalsData, profilesData, me] = await Promise.all([
+        getGoals(),
+        getProfiles(),
+        getCurrentProfile(),
+      ]);
+      setGoals(goalsData);
+      setProfiles(profilesData);
+      setCurrentProfile(me);
+    } catch {
+      setLoadError('Sem conexão com o banco. Toque para tentar novamente.');
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getGoals().then((data) => {
-        if (active) setGoals(data);
-      });
-      return () => {
-        active = false;
-      };
-    }, [])
+      loadData();
+    }, [loadData])
   );
+
+  useEffect(() => {
+    const channel = supabase
+      .channel('home-goals-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'deposit_cells' },
+        () => {
+          loadData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'goals' },
+        () => {
+          loadData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadData]);
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+  }
 
   const stats = useMemo(() => {
     let saved = 0;
@@ -74,8 +126,10 @@ export default function HomeScreen() {
       ? 'Ritmo forte! Passou da metade'
       : 'Cada depósito conta no longo prazo';
 
+  const userAccent = currentProfile?.color ?? COLORS.accent;
+
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={['top']}>
       <FlatList
         data={goals}
         keyExtractor={(item) => item.id}
@@ -85,27 +139,52 @@ export default function HomeScreen() {
           <View>
             <View style={styles.topBar}>
               <View style={styles.brandRow}>
-                <MascotBadge mood={stats.mood} size={50} />
-                <View>
-                  <Text style={styles.brandTitle}>CofreGrid</Text>
-                  <Text style={styles.brandSub}>{statusMessage}</Text>
+                <MascotBadge mood={stats.mood} size={48} accentColor={userAccent} />
+                <View style={styles.brandTextWrap}>
+                  <View style={styles.greetingRow}>
+                    <Text style={styles.brandTitle} numberOfLines={1}>
+                      {currentProfile ? `Olá, ${currentProfile.displayName}` : 'CofreGrid'}
+                    </Text>
+                    {currentProfile ? (
+                      <View style={[styles.userDot, { backgroundColor: userAccent }]} />
+                    ) : null}
+                  </View>
+                  <Text style={styles.brandSub} numberOfLines={1}>
+                    {statusMessage}
+                  </Text>
                 </View>
               </View>
+
               <View style={styles.topActions}>
                 <Pressable
-                  style={({ pressed }) => [styles.bellBtn, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
                   onPress={() => setNotifOpen(true)}
                 >
-                  <Bell size={20} color={COLORS.textPrimary} />
+                  <Bell size={18} color={COLORS.textPrimary} />
+                </Pressable>
+                <Pressable
+                  style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+                  onPress={handleSignOut}
+                >
+                  <LogOut size={18} color={COLORS.textSecondary} />
                 </Pressable>
                 <Pressable
                   style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
                   onPress={() => router.push('/create')}
                 >
-                  <Plus size={22} color="#09090B" />
+                  <Plus size={20} color="#09090B" />
                 </Pressable>
               </View>
             </View>
+
+            {loadError ? (
+              <Pressable style={styles.errorBanner} onPress={loadData}>
+                <AlertCircle size={16} color={COLORS.danger} />
+                <Text style={styles.errorText}>{loadError}</Text>
+                <RefreshCw size={14} color={COLORS.textPrimary} />
+              </Pressable>
+            ) : null}
+
             <View style={styles.heroCard}>
               <View style={styles.heroLeft}>
                 <Text style={styles.heroLabel}>PATRIMÔNIO GUARDADO</Text>
@@ -118,7 +197,7 @@ export default function HomeScreen() {
             </View>
 
             <View style={styles.bentoRow}>
-              <WeeklyActivityChart goals={goals} />
+              <WeeklyActivityChart goals={goals} profiles={profiles} />
 
               <View style={styles.rightBentoCol}>
                 <View style={styles.miniCard}>
@@ -141,6 +220,8 @@ export default function HomeScreen() {
                 </View>
               </View>
             </View>
+
+            <ContributorChart goals={goals} profiles={profiles} />
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Seus desafios</Text>
@@ -172,8 +253,8 @@ export default function HomeScreen() {
           </View>
         }
       />
-            <NotificationModal visible={notifOpen} onClose={() => setNotifOpen(false)} />
 
+      <NotificationModal visible={notifOpen} onClose={() => setNotifOpen(false)} />
     </SafeAreaView>
   );
 }
@@ -186,16 +267,52 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 40,
+    paddingBottom: 28,
   },
-    topActions: {
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 18,
+    gap: 10,
+  },
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
   },
-  bellBtn: {
-    width: 46,
-    height: 46,
+  brandTextWrap: {
+    flex: 1,
+  },
+  greetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  brandTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  userDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  brandSub: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -203,32 +320,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  brandTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 19,
-    fontWeight: '800',
-  },
-  brandSub: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
   addBtn: {
-    width: 46,
-    height: 46,
+    width: 40,
+    height: 40,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.accent,
     alignItems: 'center',
@@ -237,6 +331,24 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.85,
     transform: [{ scale: 0.94 }],
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 14,
+  },
+  errorText: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: '600',
   },
   heroCard: {
     backgroundColor: COLORS.surface,
@@ -273,7 +385,7 @@ const styles = StyleSheet.create({
   bentoRow: {
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 24,
+    marginBottom: 12,
   },
   rightBentoCol: {
     flex: 1,
