@@ -57,6 +57,30 @@ function getMonthKeyFromTimestamp(isoTimestamp: string): string {
   return `${y}-${m}`;
 }
 
+function getDaysInMonthKey(monthKey: string): number {
+  const [yStr, mStr] = monthKey.split('-');
+  return new Date(Number(yStr), Number(mStr), 0).getDate();
+}
+
+function getPeriodDaysInfo(monthKeys: string[]): { days: number; isRemaining: boolean } {
+  const today = new Date();
+  const currentKey = getCurrentMonthKey();
+  const firstKey = monthKeys[0];
+  const lastKey = monthKeys[monthKeys.length - 1];
+
+  if (currentKey >= firstKey && currentKey <= lastKey) {
+    const [endY, endM] = lastKey.split('-').map(Number);
+    const periodEnd = new Date(endY, endM, 0);
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const diffMs = periodEnd.getTime() - todayStart.getTime();
+    const remaining = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
+    return { days: remaining, isRemaining: true };
+  }
+
+  const totalDays = monthKeys.reduce((acc, key) => acc + getDaysInMonthKey(key), 0);
+  return { days: Math.max(1, totalDays), isRemaining: false };
+}
+
 export default function BalanceScreen() {
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [anchorMonth, setAnchorMonth] = useState(getCurrentMonthKey);
@@ -184,6 +208,8 @@ export default function BalanceScreen() {
     const totalExpenses = totalPaid + totalPending;
     const netBalance = totalIncome - totalExpenses;
     const freeAfterVault = netBalance - savedInPeriod;
+    const daysInfo = getPeriodDaysInfo(monthKeys);
+    const dailyAllowance = freeAfterVault > 0 ? freeAfterVault / daysInfo.days : 0;
 
     const ownerTotalsMap: Record<string, number> = {};
     entries.forEach((entry) => {
@@ -219,6 +245,9 @@ export default function BalanceScreen() {
       totalExpenses,
       netBalance,
       freeAfterVault,
+      dailyAllowance,
+      daysCount: daysInfo.days,
+      isRemainingDays: daysInfo.isRemaining,
       totalVaultAllTime,
       savedInPeriod,
       awaitingCount,
@@ -376,21 +405,30 @@ export default function BalanceScreen() {
             </View>
           </View>
 
-          <View style={styles.freeRow}>
-            <Text style={styles.freeLabel}>Livre após contas e cofre</Text>
-            <Text
-              style={[
-                styles.freeVal,
-                {
-                  color:
-                    metrics.freeAfterVault >= 0
-                      ? COLORS.textPrimary
-                      : COLORS.danger,
-                },
-              ]}
-            >
-              {metrics.freeAfterVault >= 0 ? '' : '-'}
-              {formatBRL(Math.abs(metrics.freeAfterVault))}
+          <View style={styles.freeBox}>
+            <View style={styles.freeTopRow}>
+              <Text style={styles.freeLabel}>Margem para o dia a dia</Text>
+              <Text
+                style={[
+                  styles.freeVal,
+                  {
+                    color:
+                      metrics.freeAfterVault >= 0
+                        ? COLORS.textPrimary
+                        : COLORS.danger,
+                  },
+                ]}
+              >
+                {metrics.freeAfterVault >= 0 ? '' : '-'}
+                {formatBRL(Math.abs(metrics.freeAfterVault))}
+              </Text>
+            </View>
+            <Text style={styles.freeSub}>
+              {metrics.freeAfterVault > 0
+                ? `~${formatBRL(metrics.dailyAllowance)}/dia (${metrics.daysCount}d ${
+                    metrics.isRemainingDays ? 'restantes' : 'no período'
+                  }) para gastos miúdos`
+                : 'Sem folga restante após contas e aportes no cofre'}
             </Text>
           </View>
 
@@ -680,10 +718,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginTop: 3,
   },
-  freeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  freeBox: {
     backgroundColor: COLORS.bg,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -691,6 +726,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginTop: 14,
+  },
+  freeTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   freeLabel: {
     color: COLORS.textSecondary,
@@ -700,6 +740,11 @@ const styles = StyleSheet.create({
   freeVal: {
     fontSize: 13,
     fontWeight: '800',
+  },
+  freeSub: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    marginTop: 4,
   },
   awaitingNote: {
     color: '#FBBF24',
